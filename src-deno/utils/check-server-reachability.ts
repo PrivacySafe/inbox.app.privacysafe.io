@@ -25,6 +25,7 @@
 // exception when it cannot.
 import { makeLogger } from '../../shared/utils/logger.ts';
 import type { InboxEmit } from '../services/inbox-service/events.ts';
+import { type ConnectivityMonitor, makeConnectivityMonitor } from '../../shared/utils/connectivity.ts';
 
 const log = makeLogger('ServerReachability');
 
@@ -107,4 +108,39 @@ export function watchServerReachability(
     }
   };
   void run();
+}
+
+/**
+ * Probes the server at once when the network comes back while the server
+ * counts as out of reach, rather than leaving it to the platform's inbox
+ * socket, which retries every 15s only, or to the reprobe of
+ * watchServerReachability, every 60s. With the storage socket back first, the
+ * window said "server unavailable" for all that time; the probe's
+ * server/reachability event ends it. Answers with the monitor, for the tests
+ * to stop it.
+ */
+export function probeServerWhenNetworkIsBack(ownAddr: string, emit: InboxEmit): ConnectivityMonitor {
+  const monitor = makeConnectivityMonitor({
+    ownService: 'inbox',
+    onError: err => log.error('Error while watching the connectivity', err),
+  });
+  let isProbing = false;
+
+  monitor.watch((now, prev) => {
+    if ((now.server !== 'down') || (now.network !== 'up') || (prev.network === 'up') || isProbing) {
+      return;
+    }
+    isProbing = true;
+    probeServerReachability(ownAddr, emit)
+      .then(reachable => {
+        if (reachable) {
+          monitor.reportServerReachability(true);
+        }
+      })
+      .finally(() => {
+        isProbing = false;
+      });
+  });
+
+  return monitor;
 }
