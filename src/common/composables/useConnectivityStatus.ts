@@ -24,6 +24,7 @@ import { ref } from 'vue';
 import type { ConnectivityStatus } from '@common/types';
 import { type ConnectivityMonitor, type Reach, makeConnectivityMonitor } from '@shared/utils/connectivity';
 import { makeLogger } from '@shared/utils/logger';
+import { makeShownStatus } from '@common/utils/connectivity-announcer';
 
 const log = makeLogger('Connectivity');
 
@@ -45,6 +46,12 @@ const connectivityStatus = ref<ConnectivityStatus>('offline');
 const isConnectivitySettled = ref(false);
 
 let monitor: ConnectivityMonitor | undefined;
+
+// "Server unavailable" on the way from offline to online is held back; see
+// connectivity-announcer.ts.
+const shownStatus = makeShownStatus(status => {
+  connectivityStatus.value = status;
+});
 
 function onVisibilityChange(): void {
   if (document.hidden) {
@@ -68,7 +75,7 @@ function startWatching(): ConnectivityMonitor {
     const { status, settled } = monitor!.current();
     // Both at once, in this order: a watcher of the two must not see a settled
     // state together with the status that was only a guess.
-    connectivityStatus.value = status;
+    shownStatus.onStatus(status, settled);
     isConnectivitySettled.value = settled;
   };
   apply();
